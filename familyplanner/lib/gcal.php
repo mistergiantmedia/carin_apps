@@ -362,6 +362,7 @@ function gcal_push(array $u, string $token, string $cal, float $deadline): int
     });
 
     $url = GCAL_API . '/calendars/' . rawurlencode($cal) . '/events';
+    $failed = 0;
     foreach ($ops as $i => [$op, $key]) {
         if (microtime(true) > $deadline) {
             return count($ops) - $i;
@@ -395,11 +396,15 @@ function gcal_push(array $u, string $token, string $cal, float $deadline): int
         $what = $op === 'delete' ? 'het weghalen van een afspraak'
             : '“' . ($wanted[$key]['payload']['summary'] ?? $key) . '” (' . format_date_short($wanted[$key]['start_at']) . ')';
         gcal_error($u, $code, $body, 'Google weigerde ' . $what);
-        if ($code !== 400) {
-            return count($ops) - $i; // rate limit, no access, Google down…: try again next time
+        $reason = (string) ($body['error']['errors'][0]['reason'] ?? '');
+        $general = $code === 0 || $code === 401 || $code === 429 || $code >= 500
+            || ($code === 403 && stripos($reason, 'limit') !== false) || stripos($reason, 'quota') !== false;
+        if ($general) {
+            return count($ops) - $i + $failed; // rate limit, no access, Google down…: try again next time
         }
+        $failed++; // only this one item is refused: carry on with the rest so one bad item never blocks the others
     }
-    return 0;
+    return $failed;
 }
 
 /** Planner times (local) of a Google event: [start, end, all day] or null. */
